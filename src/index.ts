@@ -326,6 +326,14 @@ async function waitForCallback(callbackId: string): Promise<any> {
  * Executes a Ulysses x-callback-url command
  * Uses execFile to prevent command injection vulnerabilities
  * For callback actions, waits for Ulysses to respond with data
+ * 
+ * @param action - The Ulysses API action to execute
+ * @param params - Parameters to pass to the action
+ * @param silent - Controls background behavior (default: true)
+ *   - When true: Adds silent-mode=YES to prevent UI changes in Ulysses,
+ *     and uses 'open -g' to prevent bringing app to foreground
+ *   - When false: Allows Ulysses to activate and reveal content
+ * @returns Promise resolving to the action result or callback data
  */
 async function executeUlyssesCommand(
   action: string,
@@ -1033,7 +1041,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const appname = validateLength(validateRequired(args?.appname, "appname"), 100, "appname");
         const params: Record<string, string> = { appname };
 
-        const result = await executeUlyssesCommand("authorize", params);
+        const result = await executeUlyssesCommand("authorize", params, false);
         return {
           content: [{ 
             type: "text", 
