@@ -326,10 +326,19 @@ async function waitForCallback(callbackId: string): Promise<any> {
  * Executes a Ulysses x-callback-url command
  * Uses execFile to prevent command injection vulnerabilities
  * For callback actions, waits for Ulysses to respond with data
+ * 
+ * @param action - The Ulysses API action to execute
+ * @param params - Parameters to pass to the action
+ * @param silent - Controls background behavior (default: true)
+ *   - When true: Adds silent-mode=YES to prevent UI changes in Ulysses,
+ *     and uses 'open -g' to prevent bringing app to foreground
+ *   - When false: Allows Ulysses to activate and reveal content
+ * @returns Promise resolving to the action result or callback data
  */
 async function executeUlyssesCommand(
   action: string,
-  params: Record<string, string> = {}
+  params: Record<string, string> = {},
+  silent: boolean = true
 ): Promise<string> {
   // Validate action against whitelist
   if (!ALLOWED_ACTIONS.has(action)) {
@@ -341,6 +350,11 @@ async function executeUlyssesCommand(
   
   // Check rate limit for destructive operations
   checkRateLimit(action);
+  
+  // Add silent-mode parameter if requested
+  if (silent) {
+    params["silent-mode"] = "YES";
+  }
   
   const needsCallback = CALLBACK_ACTIONS.has(action);
   let url: string;
@@ -373,7 +387,9 @@ async function executeUlyssesCommand(
   
   try {
     // Use execFile instead of exec to prevent shell injection
-    await execFileAsync('open', [url]);
+    // When silent=true, use -g flag to keep Ulysses in background
+    const openArgs = silent ? ['-g', url] : [url];
+    await execFileAsync('open', openArgs);
     
     if (callbackPromise) {
       // Wait for callback and format the response
@@ -987,28 +1003,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const id = validateRequired(args?.id, "id");
         const params: Record<string, string> = { id };
 
-        const result = await executeUlyssesCommand("open", params);
+        const result = await executeUlyssesCommand("open", params, false);
         return {
           content: [{ type: "text", text: result }]
         };
       }
 
       case "ulysses_open_all": {
-        const result = await executeUlyssesCommand("open-all");
+        const result = await executeUlyssesCommand("open-all", {}, false);
         return {
           content: [{ type: "text", text: result }]
         };
       }
 
       case "ulysses_open_recent": {
-        const result = await executeUlyssesCommand("open-recent");
+        const result = await executeUlyssesCommand("open-recent", {}, false);
         return {
           content: [{ type: "text", text: result }]
         };
       }
 
       case "ulysses_open_favorites": {
-        const result = await executeUlyssesCommand("open-favorites");
+        const result = await executeUlyssesCommand("open-favorites", {}, false);
         return {
           content: [{ type: "text", text: result }]
         };
@@ -1025,7 +1041,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const appname = validateLength(validateRequired(args?.appname, "appname"), 100, "appname");
         const params: Record<string, string> = { appname };
 
-        const result = await executeUlyssesCommand("authorize", params);
+        const result = await executeUlyssesCommand("authorize", params, false);
         return {
           content: [{ 
             type: "text", 
