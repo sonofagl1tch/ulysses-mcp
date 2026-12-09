@@ -99,6 +99,25 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "update-note"
 ]);
 
+// The access token stays in this owner-only file; it is never returned to the AI.
+const TOKEN_PATH = path.join(path.dirname(secureTempManager.getTempDir()), "access-token");
+
+function saveToken(token: unknown): void {
+  if (typeof token !== "string" || !token) {
+    throw new McpError(ErrorCode.InternalError, "Ulysses did not return an access token");
+  }
+  fs.rmSync(TOKEN_PATH, { force: true }); // recreate, so mode 0600 always applies
+  fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600, flag: "wx" });
+}
+
+function loadToken(): string {
+  try {
+    return fs.readFileSync(TOKEN_PATH, "utf8");
+  } catch {
+    throw new McpError(ErrorCode.InvalidRequest, "Not authorized yet. Call ulysses_authorize first.");
+  }
+}
+
 /**
  * URL-encodes a parameter value
  */
@@ -300,7 +319,7 @@ async function waitForCallback(callbackId: string): Promise<any> {
           }
           
           // Check if this was an error callback
-          if (response.isError) {
+          if (response.isError || response.data.errorCode) { // helper misses x-error, so check errorCode too
             const errorMessage = response.data.errorMessage || 'Ulysses returned an error';
             reject(new Error(errorMessage));
           } else {
@@ -313,7 +332,7 @@ async function waitForCallback(callbackId: string): Promise<any> {
         pendingCallbacks.delete(callbackId);
         reject(new McpError(
           ErrorCode.InternalError,
-          `Failed to read callback data: ${error instanceof Error ? error.message : String(error)}`
+          "Failed to read callback data"
         ));
       }
     }, POLL_INTERVAL_MS);
@@ -378,6 +397,11 @@ async function executeUlyssesCommand(
     if (callbackPromise) {
       // Wait for callback and format the response
       const result = await callbackPromise;
+      if (action === "authorize") {
+        saveToken(result["access-token"]);
+        return "Authorized. The access token is stored on this Mac.";
+      }
+      delete result["access-token"];
       return JSON.stringify(result, null, 2);
     } else {
       return `Successfully executed ${action}`;
@@ -390,6 +414,7 @@ async function executeUlyssesCommand(
     throw new McpError(
       ErrorCode.InternalError,
       `MCP error -32603: ${error instanceof Error ? error.message : String(error)}`
+        .replace(/access-token=[^&\s]*/g, "access-token=REDACTED") // failed `open` errors include the URL
     );
   }
 }
@@ -613,7 +638,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "ulysses_authorize",
-        description: "Request authorization to access the Ulysses library. Required for reading content and destructive operations. Returns an access token to be used with other commands.",
+        description: "Request authorization to access the Ulysses library. Required for reading content and destructive operations. The token is stored on this Mac and used automatically.",
         inputSchema: {
           type: "object",
           properties: {
@@ -639,13 +664,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               enum: ["YES", "NO"],
               description: "Optional. Whether to include the full text content. Defaults to NO."
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "access_token"]
+          required: ["id"]
         }
       },
       {
@@ -662,13 +683,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               enum: ["YES", "NO"],
               description: "Optional. For groups, whether to include all sub-groups recursively. Defaults to YES."
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "access_token"]
+          required: ["id"]
         }
       },
       {
@@ -681,13 +698,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               enum: ["YES", "NO"],
               description: "Optional. Whether to get a deep listing of the entire library. Defaults to YES."
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["access_token"]
+          required: []
         }
       },
       {
@@ -707,13 +720,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             index: {
               type: "string",
               description: "Optional. Position in the target group (0 for first position)"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "access_token"]
+          required: ["id"]
         }
       },
       {
@@ -747,13 +756,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             id: {
               type: "string",
               description: "The identifier of the item to trash"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "access_token"]
+          required: ["id"]
         }
       },
       {
@@ -769,13 +774,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             title: {
               type: "string",
               description: "New title for the group"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["group", "title", "access_token"]
+          required: ["group", "title"]
         }
       },
       {
@@ -796,13 +797,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               enum: ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "comment", "filename"],
               description: "Type of paragraph to use for the title"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["sheet", "title", "type", "access_token"]
+          required: ["sheet", "title", "type"]
         }
       },
       {
@@ -818,13 +815,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             keywords: {
               type: "string",
               description: "Comma-separated list of keywords to remove"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "keywords", "access_token"]
+          required: ["id", "keywords"]
         }
       },
       {
@@ -849,13 +842,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: "string",
               enum: ["markdown", "text", "html"],
               description: "Optional. Format of the note text. Defaults to markdown."
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "index", "text", "access_token"]
+          required: ["id", "index", "text"]
         }
       },
       {
@@ -871,13 +860,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             index: {
               type: "string",
               description: "Position of the note to remove (0 for first note, 1 for second, etc.)"
-            },
-            access_token: {
-              type: "string",
-              description: "Required. Access token obtained from ulysses_authorize"
             }
           },
-          required: ["id", "index", "access_token"]
+          required: ["id", "index"]
         }
       }
     ]
@@ -1029,14 +1014,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return {
           content: [{ 
             type: "text", 
-            text: `${result}\n\n⚠️ SECURITY NOTE: Ulysses will ask you to authorize this app. Once authorized, you'll receive an access token that provides access to your Ulysses library. Keep this token secure and do not share it. The token will remain valid until you revoke it in Ulysses preferences.` 
+            text: result
           }]
         };
       }
 
       case "ulysses_read_sheet": {
         const id = validateRequired(args?.id, "id");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           "access-token": accessToken
@@ -1053,7 +1038,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case "ulysses_get_item": {
         const id = validateRequired(args?.id, "id");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           "access-token": accessToken
@@ -1069,7 +1054,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "ulysses_get_root_items": {
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           "access-token": accessToken
         };
@@ -1085,7 +1070,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case "ulysses_move": {
         const id = validateRequired(args?.id, "id");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           "access-token": accessToken
@@ -1114,7 +1099,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case "ulysses_trash": {
         const id = validateRequired(args?.id, "id");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           "access-token": accessToken
@@ -1129,7 +1114,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "ulysses_set_group_title": {
         const group = validateRequired(args?.group, "group");
         const title = validateLength(validateRequired(args?.title, "title"), 255, "title");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           group,
           title,
@@ -1150,7 +1135,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6", "comment", "filename"],
           "type"
         ) || "heading1";
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           sheet,
           title,
@@ -1167,7 +1152,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "ulysses_remove_keywords": {
         const id = validateRequired(args?.id, "id");
         const keywords = validateLength(validateRequired(args?.keywords, "keywords"), 1000, "keywords");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           keywords,
@@ -1184,7 +1169,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const id = validateRequired(args?.id, "id");
         const index = validateRequired(args?.index, "index");
         const text = validateLength(validateRequired(args?.text, "text"), 100000, "text");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           index,
@@ -1204,7 +1189,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "ulysses_remove_note": {
         const id = validateRequired(args?.id, "id");
         const index = validateRequired(args?.index, "index");
-        const accessToken = validateRequired(args?.access_token, "access_token");
+        const accessToken = loadToken();
         const params: Record<string, string> = {
           id,
           index,
